@@ -1,4 +1,4 @@
-interface Env { DB: D1Database; ASSETS: Fetcher; MAIL_MODE: string; MAIL_FROM: string; APP_URL: string; ADMIN_EMAIL: string; SHOP_WEBHOOK_SECRET: string; SENDGRID_API_KEY?: string }
+interface Env { DB: D1Database; ASSETS: Fetcher; MAIL_MODE: string; MAIL_FROM: string; APP_URL: string; ADMIN_EMAIL: string; SHOP_WEBHOOK_SECRET: string; SENDGRID_API_KEY?: string; SENDGRID_WEBHOOK_KEY?: string }
 const enc = new TextEncoder();
 const now = () => Math.floor(Date.now() / 1000);
 const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
@@ -163,10 +163,42 @@ async function sendDue(env: Env) {
   }
 }
 
+// SendGrid signs timestamp+body with ECDSA P-256; the signature is DER, WebCrypto wants r||s
+const b64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+function derToRaw(d: Uint8Array) {
+  const out = new Uint8Array(64);
+  let i = 2;
+  for (const end of [32, 64]) {
+    const len = d[i + 1];
+    let v = d.slice(i + 2, i + 2 + len);
+    if (v.length > 32) v = v.slice(v.length - 32);
+    out.set(v, end - v.length);
+    i += 2 + len;
+  }
+  return out;
+}
+async function sendgridEvents(req: Request, env: Env) {
+  const body = await req.text();
+  const ts = req.headers.get("x-twilio-email-event-webhook-timestamp") ?? "";
+  const sig = req.headers.get("x-twilio-email-event-webhook-signature") ?? "";
+  let ok = false;
+  try {
+    const key = await crypto.subtle.importKey("spki", b64(env.SENDGRID_WEBHOOK_KEY ?? ""), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    ok = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, derToRaw(b64(sig)), enc.encode(ts + body));
+  } catch { /* missing or malformed key or signature */ }
+  if (!ok) return json({ error: "unauthorized" }, 401);
+  const events: any[] = JSON.parse(body);
+  const bad = events.filter(e => ["bounce", "dropped", "spamreport", "unsubscribe", "group_unsubscribe"].includes(e.event))
+    .map(e => cleanEmail(e.email)).filter(Boolean);
+  if (bad.length) await env.DB.batch(bad.map(e => env.DB.prepare("UPDATE contacts SET unsubscribed=1 WHERE email=?").bind(e)));
+  return json({ ok: true });
+}
+
 export default {
   async fetch(req, env) {
     const path = new URL(req.url).pathname;
     if (path === "/hooks/shop" && req.method === "POST") return webhook(req, env);
+    if (path === "/hooks/sendgrid" && req.method === "POST") return sendgridEvents(req, env);
     if (path.startsWith("/u/")) return unsubscribe(req, env, path.slice(3));
     if (path.startsWith("/api/")) return api(req, env, path);
     return env.ASSETS.fetch(req);
