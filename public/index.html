@@ -1,0 +1,45 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CRM</title>
+<style>
+:root{color-scheme:light dark}body{font:16px/1.6 "Segoe UI",Tahoma,sans-serif;max-width:52rem;margin:auto;padding:1rem}
+input,textarea,button{font:inherit;padding:.5rem;margin:.25rem 0;box-sizing:border-box}textarea{width:100%;min-height:8rem}
+button{cursor:pointer}table{width:100%;border-collapse:collapse}td,th{text-align:start;padding:.4rem;border-bottom:1px solid #8886}.wrap{overflow-x:auto}[hidden]{display:none}
+</style>
+<h1>إدارة العملاء</h1><p id="msg" role="status"></p>
+<form id="login" hidden><input name="email" type="email" required placeholder="بريد الأدمن"> <button>أرسل رابط الدخول</button></form>
+<form id="tfa" hidden><p id="secret"></p><input name="code" inputmode="numeric" required placeholder="رمز من 6 أرقام"> <button>تأكيد</button></form>
+<main id="app" hidden>
+<h2>جهات الاتصال</h2>
+<form id="add"><input name="email" type="email" required placeholder="البريد"> <input name="name" placeholder="الاسم"> <input name="tags" placeholder="وسوم، مفصولة بـ ,"> <button>حفظ</button></form>
+<input id="filter" placeholder="فلترة بالوسم">
+<div class="wrap"><table><thead><tr><th>البريد<th>الاسم<th>الوسوم<th>الطلبات<th>الإنفاق<th>مشترك</thead><tbody id="rows"></tbody></table></div>
+<h2>حملة بريدية</h2>
+<form id="send"><input name="subject" required placeholder="العنوان"> <input name="tag" placeholder="وسم (فارغ = الكل)"><textarea name="html" required placeholder="HTML — استخدم {{name}}"></textarea><label>موعد الإرسال (اختياري) <input name="send_at" type="datetime-local"></label> <button>إرسال / جدولة</button></form>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const show=id=>["login","tfa","app"].forEach(x=>$(x).hidden=x!==id);
+async function api(path,body){
+  const r=await fetch("/api/"+path,body&&{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  return {ok:r.ok,status:r.status,data:await r.json()};
+}
+async function load(){
+  const r=await api("contacts?tag="+encodeURIComponent($("filter").value));
+  if(r.status===403){show("tfa");$("secret").textContent=r.data.secret?"أضف هذا المفتاح في تطبيق المصادقة: "+r.data.secret:"";return}
+  if(!r.ok)return show("login");
+  show("app");
+  $("rows").replaceChildren(...r.data.map(c=>{const tr=document.createElement("tr");
+    for(const v of [c.email,c.name,c.tags||"",c.orders,(c.spent_cents/100).toFixed(2),c.unsubscribed?"لا":"نعم"]){const td=document.createElement("td");td.textContent=v;tr.append(td)}return tr}));
+}
+function on(id,fn){$(id).onsubmit=async e=>{e.preventDefault();$("msg").textContent="";await fn(Object.fromEntries(new FormData(e.target)),e.target)}}
+const done=(r,ok)=>$("msg").textContent=r.ok?ok:r.data.error;
+on("login",async d=>done(await api("login",d),"إن كان البريد مسجلًا فسيصلك الرابط."));
+on("tfa",async d=>{const r=await api("2fa",d);done(r,"");if(r.ok)load()});
+on("add",async(d,f)=>{const r=await api("contacts",d);done(r,"تم الحفظ");if(r.ok){f.reset();load()}});
+on("send",async(d,f)=>{
+  const n=(await api("count?tag="+encodeURIComponent(d.tag.trim()))).data.n;
+  if($("send").dataset.ok!==d.tag+n){$("send").dataset.ok=d.tag+n;$("msg").textContent="المستلمون: "+n+". اضغط مرة أخرى للتأكيد.";scrollTo(0,0);return}
+  if(d.send_at)d.send_at=new Date(d.send_at).toISOString();
+  const r=await api("broadcasts",d);done(r,"تمت الجدولة");if(r.ok){f.reset();delete f.dataset.ok}scrollTo(0,0)});
+$("filter").onchange=load;
+(async()=>{const t=location.hash.match(/^#login=(\w+)/);if(t){history.replaceState(null,"","/");done(await api("verify",{token:t[1]}),"")}load()})();
+</script></html>
