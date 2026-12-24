@@ -21,6 +21,11 @@ POST /hooks/shop — body: {"id","email","name","amount_cents"}
 Headers: x-timestamp (ثوانٍ)، x-signature = HMAC-SHA256 hex لـ `timestamp.body`.
 
 ## غير منجز بعد
-معالجة bounce/complaint (مطلوبة قبل أي حملة حقيقية)، الاختبارات، الأدوار، pipeline، المهام، المحادثات، الأتمتة، SMS.
+الاختبارات، الأدوار، pipeline، المهام، المحادثات، الأتمتة، SMS.
 
 الإرسال: 15 رسالة كل 5 دقائق (مناسب لخطة Workers المجانية).
+
+## الارتداد والشكاوى (SendGrid)
+في Mail Settings ← Event Webhook: الرابط `APP_URL/hooks/sendgrid`، فعّل Bounced و Dropped و Spam Reports و Unsubscribes، ثم فعّل Signed Event Webhook وانسخ المفتاح العام:
+
+    npx wrangler secret put SENDGRID_WEBHOOK_KEY
